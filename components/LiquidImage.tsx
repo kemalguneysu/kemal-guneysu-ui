@@ -12,46 +12,52 @@ interface Point {
 
 export interface TextSegment {
     text: string
-    defaultColor: string // CSS color for the cover (canvas)
-    revealColor: string  // CSS color or "gradient" for the reveal (JSX)
+    defaultColor: string
+    revealColor: string
+    /** default (cover) text gradient */
+    isDefaultGradient?: boolean
+    /** reveal text gradient */
     isGradient?: boolean
 }
 
-interface HeroV2Props {
+interface LiquidImageProps {
     coverImage: string
     revealImage: string
+    /** Optional 3rd image: shown through the text as a mask (image-fill text) */
+    textImage?: string
     segments: TextSegment[]
 }
 
-export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
+export function LiquidImage({ coverImage, revealImage, textImage, segments }: LiquidImageProps) {
     const containerRef = useRef<HTMLDivElement>(null)
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+    const coverTextRef = useRef<HTMLDivElement>(null)
+    const revealTextRef = useRef<HTMLDivElement>(null)
     const [imagesLoaded, setImagesLoaded] = useState(false)
 
     const mousePos = useRef<Point>({ x: 0, y: 0 })
     const trail = useRef<Point[]>([])
-    const modernImgRef = useRef<HTMLImageElement | null>(null)
-    const wildImgRef = useRef<HTMLImageElement | null>(null)
+    const coverImgRef = useRef<HTMLImageElement | null>(null)
 
     useEffect(() => {
-        const modernImg = new Image()
-        const wildImg = new Image()
+        const coverImg = new Image()
+        const revealImg = new Image()
 
         let loadedCount = 0
-        const onImageLoad = () => {
+        const total = 2
+        const onLoad = () => {
             loadedCount++
-            if (loadedCount === 2) {
-                modernImgRef.current = modernImg
-                wildImgRef.current = wildImg
+            if (loadedCount === total) {
+                coverImgRef.current = coverImg
                 setImagesLoaded(true)
             }
         }
 
-        modernImg.onload = onImageLoad
-        wildImg.onload = onImageLoad
-        modernImg.src = coverImage
-        wildImg.src = revealImage
+        coverImg.onload = onLoad
+        revealImg.onload = onLoad
+        coverImg.src = coverImage
+        revealImg.src = revealImage
 
         maskCanvasRef.current = document.createElement('canvas')
     }, [coverImage, revealImage])
@@ -72,10 +78,7 @@ export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
             canvas.height = height
             maskCanvas.width = width
             maskCanvas.height = height
-
-            // Initial mouse pos
             mousePos.current = { x: width / 2, y: height / 2 }
-            // Populate initial trail
             trail.current = Array(MAX_TRAIL).fill({ x: width / 2, y: height / 2 })
         }
 
@@ -87,120 +90,99 @@ export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
         const render = () => {
             const { width, height } = canvas
             const isMobile = width < 768
-            const currentCircleRadius = isMobile ? 80 : 150
+            const radius = isMobile ? 80 : 150
 
-            // 1. Update trail with smooth follow
+            // 1. Smooth trail
             const newTrail = [...trail.current]
             newTrail[0] = {
                 x: newTrail[0].x + (mousePos.current.x - newTrail[0].x) * LERP_FACTOR,
-                y: newTrail[0].y + (mousePos.current.y - newTrail[0].y) * LERP_FACTOR
+                y: newTrail[0].y + (mousePos.current.y - newTrail[0].y) * LERP_FACTOR,
             }
-
             for (let i = 1; i < MAX_TRAIL; i++) {
                 newTrail[i] = {
                     x: newTrail[i].x + (newTrail[i - 1].x - newTrail[i].x) * LERP_FACTOR * 2,
-                    y: newTrail[i].y + (newTrail[i - 1].y - newTrail[i].y) * LERP_FACTOR * 2
+                    y: newTrail[i].y + (newTrail[i - 1].y - newTrail[i].y) * LERP_FACTOR * 2,
                 }
             }
             trail.current = newTrail
 
-            // 2. DRAW MASK (The Liquid Shape)
+            // 2. Blob circles → mask canvas
             maskCtx.clearRect(0, 0, width, height)
-
             maskCtx.fillStyle = 'white'
             newTrail.forEach((p, i) => {
                 const ratio = 1 - i / MAX_TRAIL
-                const size = currentCircleRadius * Math.pow(ratio, 1.8)
+                const size = radius * Math.pow(ratio, 1.8)
                 maskCtx.beginPath()
                 maskCtx.arc(p.x, p.y, size, 0, Math.PI * 2)
                 maskCtx.fill()
             })
 
-            // 3. DRAW MAIN CANVAS
+            // 3. Draw cover image
             ctx.clearRect(0, 0, width, height)
-
-            // Cover Image - Draw with right alignment on mobile to focus on the garden content
             ctx.globalCompositeOperation = 'source-over'
-            if (modernImgRef.current) {
-                const img = modernImgRef.current
-                const imgRatio = img.width / img.height
-                const canvasRatio = width / height
-
-                let drawW, drawH, drawX, drawY
-                if (canvasRatio > imgRatio) {
-                    drawW = width
-                    drawH = width / imgRatio
-                    drawX = 0
-                    drawY = (height - drawH) / 2
+            if (coverImgRef.current) {
+                const img = coverImgRef.current
+                const imgR = img.width / img.height
+                const canR = width / height
+                let dw, dh, dx, dy
+                if (canR > imgR) {
+                    dw = width; dh = width / imgR; dx = 0; dy = (height - dh) / 2
                 } else {
-                    drawW = height * imgRatio
-                    drawH = height
-                    // Center alignment (removed mobile shift)
-                    drawX = (width - drawW) / 2
-                    drawY = 0
+                    dw = height * imgR; dh = height; dx = (width - dw) / 2; dy = 0
                 }
-                ctx.drawImage(img, drawX, drawY, drawW, drawH)
+                ctx.drawImage(img, dx, dy, dw, dh)
             }
 
-            // TEXT RENDERING LOGIC
-            const fontSizeString = isMobile ? 'clamp(40px, 12vw, 60px)' : 'clamp(60px, 10vw, 120px)'
-            // Approximate pixel size from clamp for canvas rendering
-            // On desktop 10vw is the main driver, on mobile it scales between 40px and 60px
-            const viewportVal = width * (isMobile ? 0.12 : 0.10)
-            const minSize = isMobile ? 40 : 60
-            const maxSize = isMobile ? 60 : 120
-            const fontSize = Math.max(minSize, Math.min(maxSize, viewportVal))
-
-            ctx.font = `bold ${fontSize}px "Outfit", sans-serif`
-            ctx.textAlign = 'left'
-            ctx.textBaseline = 'middle'
-
-            const totalTextWidth = segments.reduce((acc, seg) => acc + ctx.measureText(seg.text).width, 0)
-            let startX = (width - totalTextWidth) / 2
-            const centerY = height / 2
-
-            // DRAW REACTIVE PORTIONS (BEFORE MASKING)
-            let currentX = startX
-            segments.forEach(seg => {
-                const segWidth = ctx.measureText(seg.text).width
-                if (seg.defaultColor !== seg.revealColor) {
-                    ctx.fillStyle = seg.defaultColor
-                    ctx.fillText(seg.text, currentX, centerY)
-                }
-                currentX += segWidth
-            })
-
-            // 4. Reveal Step
+            // 4. Punch blob hole in cover image
             ctx.globalCompositeOperation = 'destination-out'
             ctx.filter = 'url(#gooey-filter)'
             ctx.drawImage(maskCanvas, 0, 0)
             ctx.filter = 'none'
-
-            // 5. Draw PERSISTENT segments (AFTER MASKING)
             ctx.globalCompositeOperation = 'source-over'
-            currentX = startX
-            segments.forEach(seg => {
-                const segWidth = ctx.measureText(seg.text).width
-                if (seg.defaultColor === seg.revealColor) {
-                    ctx.fillStyle = seg.defaultColor
-                    ctx.fillText(seg.text, currentX, centerY)
-                }
-                currentX += segWidth
-            })
 
-            // 6. Draw Tint Layer
-            ctx.globalAlpha = 0.35
-            ctx.filter = 'url(#gooey-filter)'
-            ctx.fillStyle = '#f5f0f0'
-            newTrail.forEach((p, i) => {
+            // Text maskesi için daireler (keskin kenar, blur yok)
+            const coverCircles = newTrail.map((p, i) => {
                 const ratio = 1 - i / MAX_TRAIL
-                const size = currentCircleRadius * Math.pow(ratio, 1.8)
-                ctx.beginPath()
-                ctx.arc(p.x, p.y, size, 0, Math.PI * 2)
-                ctx.fill()
-            })
-            ctx.filter = 'none'
-            ctx.globalAlpha = 1.0
+                const size = radius * Math.pow(ratio, 1.8)
+                return `<circle cx="${p.x}" cy="${p.y}" r="${size}"/>`
+            }).join('')
+
+            // Reveal daireleri cover ile birebir aynı olmalı.
+            // Fazla büyütme kenarda reveal halo/border etkisi yapar.
+            const revealCircles = newTrail.map((p, i) => {
+                const ratio = 1 - i / MAX_TRAIL
+                const size = radius * Math.pow(ratio, 1.8)
+                return `<circle cx="${p.x}" cy="${p.y}" r="${size}"/>`
+            }).join('')
+
+            const applyMask = (el: HTMLElement, url: string) => {
+                el.style.maskImage = `url("${url}")`
+                el.style.webkitMaskImage = `url("${url}")`
+                el.style.maskSize = `${width}px ${height}px`
+                el.style.webkitMaskSize = `${width}px ${height}px`
+                el.style.maskRepeat = 'no-repeat'
+                el.style.webkitMaskRepeat = 'no-repeat'
+                el.style.setProperty('mask-mode', 'luminance')
+                el.style.setProperty('-webkit-mask-mode', 'luminance')
+            }
+
+            // 5. Cover text mask: beyaz zemin + siyah blob → blob olan yerde GİZLE
+            if (coverTextRef.current) {
+                const coverSvg =
+                    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+                    `<rect width="${width}" height="${height}" fill="white"/>` +
+                    `<g fill="black">${coverCircles}</g></svg>`
+                applyMask(coverTextRef.current, `data:image/svg+xml,${encodeURIComponent(coverSvg)}`)
+            }
+
+            // 6. Reveal text mask: siyah zemin + beyaz blob → blob olan yerde GÖSTER
+            if (revealTextRef.current) {
+                const revealSvg =
+                    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+                    `<rect width="${width}" height="${height}" fill="black"/>` +
+                    `<g fill="white">${revealCircles}</g></svg>`
+                applyMask(revealTextRef.current, `data:image/svg+xml,${encodeURIComponent(revealSvg)}`)
+            }
 
             animationFrameId = requestAnimationFrame(render)
         }
@@ -216,20 +198,67 @@ export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
     const handleMouseMove = (e: React.MouseEvent) => {
         if (!containerRef.current) return
         const rect = containerRef.current.getBoundingClientRect()
-        mousePos.current = {
-            x: e.clientX - rect.left,
-            y: e.clientY - rect.top
-        }
+        mousePos.current = { x: e.clientX - rect.left, y: e.clientY - rect.top }
     }
 
     const handleTouchMove = (e: React.TouchEvent) => {
         if (!containerRef.current) return
         const rect = containerRef.current.getBoundingClientRect()
-        const touch = e.touches[0]
-        mousePos.current = {
-            x: touch.clientX - rect.left,
-            y: touch.clientY - rect.top
+        const t = e.touches[0]
+        mousePos.current = { x: t.clientX - rect.left, y: t.clientY - rect.top }
+    }
+
+    const textClasses =
+        'font-bold text-[5rem] leading-none tracking-normal select-none text-center inline-flex whitespace-pre'
+    const textFontStyle: React.CSSProperties = { fontFamily: 'var(--font-sans), sans-serif' }
+
+    // textImage varsa tek bir kez (h1 seviyesinde) uygula
+    const getRevealHeadingStyle = (): React.CSSProperties | undefined => {
+        if (!textImage) return undefined
+
+        const fallback = segments[0]?.revealColor ?? '#ffffff'
+        const fallbackLayer =
+            typeof fallback === 'string' && fallback.startsWith('linear-gradient')
+                ? fallback
+                : `linear-gradient(${fallback}, ${fallback})`
+        return {
+            backgroundImage: `url('${textImage}'), ${fallbackLayer}`,
+            backgroundSize: 'cover, 100% 100%',
+            backgroundPosition: 'center center, center center',
+            backgroundRepeat: 'no-repeat, no-repeat',
+            WebkitBackgroundClip: 'text',
+            backgroundClip: 'text',
+            WebkitTextFillColor: 'transparent',
+            color: 'transparent',
         }
+    }
+
+    // Reveal katmanındaki segment stilini hesapla
+    const getRevealStyle = (seg: TextSegment): React.CSSProperties => {
+        if (textImage) return {}
+
+        if (seg.isGradient) {
+            return {
+                backgroundImage: seg.revealColor,
+                WebkitBackgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+            }
+        }
+
+        return { color: seg.revealColor }
+    }
+
+    const getCoverStyle = (seg: TextSegment): React.CSSProperties => {
+        if (seg.isDefaultGradient) {
+            return {
+                backgroundImage: seg.defaultColor,
+                WebkitBackgroundClip: 'text',
+                backgroundClip: 'text',
+                WebkitTextFillColor: 'transparent',
+                color: 'transparent',
+            }
+        }
+        return { color: seg.defaultColor }
     }
 
     return (
@@ -240,36 +269,8 @@ export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
             onMouseMove={handleMouseMove}
             onTouchMove={handleTouchMove}
         >
-            {/* Reveal Text Background Layer */}
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-0 px-4">
-                <h1 className="font-outfit font-bold select-none text-center flex flex-wrap justify-center leading-tight"
-                    style={{ fontSize: 'clamp(40px, 12vw, 120px)' }}>
-                    {segments.map((seg, i) => {
-                        const style: React.CSSProperties = {}
-                        if (seg.isGradient) {
-                            style.backgroundImage = seg.revealColor
-                            style.WebkitBackgroundClip = 'text'
-                            style.WebkitTextFillColor = 'transparent'
-                        } else {
-                            style.color = seg.revealColor
-                        }
-
-                        const isStable = seg.defaultColor === seg.revealColor
-                        if (isStable) {
-                            style.color = 'transparent'
-                            style.WebkitTextFillColor = 'transparent'
-                        }
-
-                        return (
-                            <span key={i} style={style}>
-                                {seg.text}
-                            </span>
-                        )
-                    })}
-                </h1>
-            </div>
-
-            <svg style={{ position: 'absolute', width: 0, height: 0 }}>
+            {/* SVG gooey filter for canvas */}
+            <svg className="absolute w-0 h-0">
                 <defs>
                     <filter id="gooey-filter">
                         <feGaussianBlur in="SourceGraphic" stdDeviation="10" result="blur" />
@@ -277,20 +278,47 @@ export function HeroV2({ coverImage, revealImage, segments }: HeroV2Props) {
                             in="blur"
                             mode="matrix"
                             values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 35 -15"
-                            result="gooey"
                         />
                     </filter>
                 </defs>
             </svg>
 
+            {/* Canvas — images only */}
             <canvas
                 ref={canvasRef}
                 className="absolute inset-0 block w-full h-full pointer-events-none z-10"
             />
 
+            {/* -------- TEXT (above canvas, pure DOM) -------- */}
+            <div className="absolute inset-0 pointer-events-none z-20">
+                {/* Reveal layer — masked: sadece blob olan yerde görünür */}
+                <div
+                    ref={revealTextRef}
+                    className="absolute inset-0 flex items-center justify-center px-4"
+                >
+                    <h1 className={textClasses} style={{ ...(getRevealHeadingStyle() ?? {}), ...textFontStyle }}>
+                        {segments.map((seg, i) => (
+                            <span key={i} style={getRevealStyle(seg)}>{seg.text}</span>
+                        ))}
+                    </h1>
+                </div>
+
+                {/* Cover layer — masked: blob olan yerde gizlenir */}
+                <div
+                    ref={coverTextRef}
+                    className="absolute inset-0 flex items-center justify-center px-4"
+                >
+                    <h1 className={textClasses} style={textFontStyle}>
+                        {segments.map((seg, i) => (
+                            <span key={i} style={getCoverStyle(seg)}>{seg.text}</span>
+                        ))}
+                    </h1>
+                </div>
+            </div>
+
             {!imagesLoaded && (
-                <div className="absolute inset-0 bg-cream flex items-center justify-center z-50">
-                    <div className="w-12 h-12 border-4 border-forest border-t-transparent rounded-full animate-spin" />
+                <div className="absolute inset-0 bg-white flex items-center justify-center z-50">
+                    <div className="w-12 h-12 border-4 border-gray-800 border-t-transparent rounded-full animate-spin" />
                 </div>
             )}
         </section>
